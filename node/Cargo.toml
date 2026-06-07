@@ -1,0 +1,12 @@
+[package]
+name = "node"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+protocol = { path = "../crates/protocol" }
+engine-core = { path = "../crates/engine-core" }
+sequencer = { path = "../crates/sequencer" }
+
+[dev-dependencies]
+tempfile = "3"
