@@ -1,0 +1,13 @@
+services:
+  engine:
+    build: .
+    ports:
+      - "8080:8080" # dashboard
+      - "9001:9001" # order gateway (tcp)
+
+  loadgen:
+    build: .
+    command: ["load-gen", "engine:9001"]
+    depends_on:
+      - engine
+    restart: on-failure
