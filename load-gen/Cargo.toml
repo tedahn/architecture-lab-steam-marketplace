@@ -1,0 +1,7 @@
+[package]
+name = "load-gen"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+protocol = { path = "../crates/protocol" }
