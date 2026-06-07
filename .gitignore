@@ -17,3 +17,17 @@ Cargo.lock.orig
 # browser automation artifacts
 .playwright-mcp/
 /dashboard-live.png
+/landing-*.png
+
+# node / web tooling
+node_modules/
+npm-debug.log*
+
+# logs, env, secrets, datasets
+*.log
+.env
+.env.*
+*.pem
+*.key
+/data
+/datasets
