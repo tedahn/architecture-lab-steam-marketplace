@@ -1,0 +1,13 @@
+[package]
+name = "engine-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+protocol = { path = "../protocol" }
+serde.workspace = true
+sha2.workspace = true
+bincode.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
