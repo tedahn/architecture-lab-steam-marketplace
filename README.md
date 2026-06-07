@@ -7,6 +7,8 @@ WebSocket dashboard.
 
 ![Live dashboard — order book, trade tape, throughput & p99 meters, and a conservation banner that stays green while ~180k orders/sec flow through the engine](docs/dashboard.png)
 
+> **[Animated walkthrough → `docs/index.html`](docs/index.html)** — a GitHub-Pages-ready landing page that explains the architecture in motion: a self-running order book, the data-flow pipeline, a replay-hash that locks to identity, and the `kill -9` failover beat.
+
 ## Quick start
 
 ```bash

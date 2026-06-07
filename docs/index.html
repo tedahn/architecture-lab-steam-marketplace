@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Matching Engine — a Steam-style exchange core that loses nothing</title>
+<meta name="description" content="A deterministic, durable order-matching engine inspired by the Steam Community Market: LMAX Disruptor core, write-ahead replay, and kill-9 zero-loss failover. All provable, all live." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #07090e;
+    --bg2: #0a0e16;
+    --panel: #0e1320;
+    --panel2: #11182a;
+    --line: #1d2636;
+    --line2: #2a3650;
+    --ink: #e7edf6;
+    --muted: #8493ab;
+    --faint: #56627a;
+    --blue: #66c0f4;
+    --blue-deep: #2b7fb8;
+    --green: #43d17f;
+    --red: #fb6f6a;
+    --gold: #e7b950;
+    --r: cubic-bezier(.22,1,.36,1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+    font-size: 15px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+    position: relative;
+  }
+  /* atmosphere: blueprint grid + radial glow + grain */
+  body::before {
+    content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(1100px 700px at 78% -8%, rgba(102,192,244,.10), transparent 60%),
+      radial-gradient(900px 600px at 8% 12%, rgba(67,209,127,.05), transparent 55%),
+      linear-gradient(180deg, var(--bg) 0%, var(--bg2) 100%);
+  }
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .4;
+    background-image:
+      linear-gradient(rgba(120,150,200,.035) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(120,150,200,.035) 1px, transparent 1px);
+    background-size: 64px 64px;
+    mask-image: radial-gradient(circle at 50% 30%, #000 0%, transparent 80%);
+  }
+  .grain { position: fixed; inset: 0; z-index: 9999; pointer-events: none; opacity: .035; mix-blend-mode: overlay;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E"); }
+
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+  .mono-label { font-size: 11.5px; letter-spacing: .28em; text-transform: uppercase; color: var(--faint); }
+  .serif { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; letter-spacing: -.01em; }
+  .accent { color: var(--blue); }
+  .green { color: var(--green); } .red { color: var(--red); } .gold { color: var(--gold); }
+
+  /* ---------- nav ---------- */
+  nav {
+    position: sticky; top: 0; z-index: 100;
+    backdrop-filter: blur(14px); background: rgba(7,9,14,.62);
+    border-bottom: 1px solid var(--line);
+  }
+  nav .wrap { display: flex; align-items: center; gap: 22px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .02em; }
+  .brand .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--green); box-shadow: 0 0 12px var(--green); animation: breathe 2.4s var(--r) infinite; }
+  @keyframes breathe { 0%,100%{opacity:1; transform:scale(1)} 50%{opacity:.55; transform:scale(.82)} }
+  nav .links { margin-left: auto; display: flex; gap: 26px; font-size: 13px; color: var(--muted); }
+  nav .links a { transition: color .2s; } nav .links a:hover { color: var(--blue); }
+  nav .ghbtn { color: var(--ink); border: 1px solid var(--line2); padding: 7px 14px; border-radius: 7px; transition: all .2s var(--r); }
+  nav .ghbtn:hover { border-color: var(--blue); color: var(--blue); box-shadow: 0 0 0 4px rgba(102,192,244,.08); }
+
+  /* ---------- hero ---------- */
+  header.hero { padding: 92px 0 70px; }
+  .hero-grid { display: grid; grid-template-columns: 1.08fr .92fr; gap: 56px; align-items: center; }
+  @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; gap: 40px; } }
+  .eyebrow { display: inline-flex; gap: 10px; align-items: center; margin-bottom: 26px; }
+  .eyebrow .pip { width: 5px; height: 5px; background: var(--blue); border-radius: 50%; }
+  h1.headline { font-size: clamp(46px, 7.2vw, 92px); line-height: .96; letter-spacing: -.02em; margin-bottom: 24px; }
+  h1.headline em { font-style: italic; color: var(--blue); }
+  .hero p.lede { color: var(--muted); max-width: 50ch; font-size: 15px; line-height: 1.7; }
+  .hero p.lede b { color: var(--ink); font-weight: 500; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 34px; }
+  .btn { padding: 12px 20px; border-radius: 9px; font-size: 13.5px; font-weight: 500; letter-spacing: .01em; transition: all .22s var(--r); border: 1px solid transparent; }
+  .btn.primary { background: var(--blue); color: #04121d; box-shadow: 0 8px 30px -10px rgba(102,192,244,.6); }
+  .btn.primary:hover { transform: translateY(-2px); box-shadow: 0 14px 38px -10px rgba(102,192,244,.7); }
+  .btn.ghost { border-color: var(--line2); color: var(--ink); }
+  .btn.ghost:hover { border-color: var(--blue); color: var(--blue); transform: translateY(-2px); }
+
+  /* hero order book widget */
+  .ob {
+    background: linear-gradient(180deg, var(--panel) , #0b1019);
+    border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+    box-shadow: 0 40px 90px -40px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.03);
+  }
+  .ob-head { display: flex; align-items: center; gap: 10px; padding: 13px 16px; border-bottom: 1px solid var(--line); background: var(--panel2); }
+  .ob-head .t { font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+  .ob-head .mid { margin-left: auto; font-size: 13px; }
+  .ob-head .mid .px { font-size: 17px; font-weight: 600; transition: color .25s; }
+  .ob-rows { padding: 8px 0; }
+  .ob-row { position: relative; display: flex; justify-content: space-between; padding: 2.5px 16px; font-size: 12.5px; }
+  .ob-row .bar { position: absolute; right: 0; top: 1px; bottom: 1px; opacity: .15; transition: width .4s var(--r); }
+  .ob-row.ask .bar { background: var(--red); } .ob-row.bid .bar { background: var(--green); }
+  .ob-row.ask .p { color: var(--red); } .ob-row.bid .p { color: var(--green); }
+  .ob-row .q { color: var(--muted); position: relative; }
+  .ob-spread { text-align: center; font-size: 11px; color: var(--faint); padding: 5px 0; letter-spacing: .12em; border-block: 1px dashed var(--line); margin: 5px 0; }
+  .ob-spread b { color: var(--ink); }
+  .ob-tape { border-top: 1px solid var(--line); display: flex; gap: 0; height: 30px; overflow: hidden; align-items: center; padding-left: 16px; font-size: 11.5px; color: var(--muted); }
+  .ob-tape .flash { padding: 0 9px; opacity: 0; }
+  .ob-tape .flash.show { animation: tapein .5s var(--r) forwards; }
+  @keyframes tapein { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+
+  /* stat strip */
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-top: 64px; }
+  @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); padding: 22px 20px; }
+  .stat .n { font-size: 28px; font-weight: 600; letter-spacing: -.02em; }
+  .stat .l { font-size: 11px; color: var(--faint); letter-spacing: .14em; text-transform: uppercase; margin-top: 4px; }
+
+  /* ---------- sections ---------- */
+  section { padding: 96px 0; border-top: 1px solid var(--line); }
+  .sec-head { max-width: 64ch; margin-bottom: 52px; }
+  .sec-head h2 { font-size: clamp(30px, 4.4vw, 48px); line-height: 1.04; letter-spacing: -.02em; margin: 14px 0 16px; }
+  .sec-head p { color: var(--muted); max-width: 56ch; }
+
+  /* pipeline */
+  .pipe { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0; position: relative; }
+  @media (max-width: 980px) { .pipe { grid-template-columns: 1fr 1fr; gap: 14px; } .pipe .rail { display: none; } }
+  .pipe .rail { position: absolute; left: 7%; right: 7%; top: 27px; height: 2px; background: var(--line2); overflow: hidden; border-radius: 2px; }
+  .pipe .rail::after { content: ""; position: absolute; top: 0; left: -30%; width: 30%; height: 100%;
+    background: linear-gradient(90deg, transparent, var(--blue), transparent); animation: sweep 2.6s linear infinite; }
+  @keyframes sweep { to { left: 110%; } }
+  .node { text-align: center; padding: 0 8px; position: relative; }
+  .node .disc { width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 13px; display: grid; place-items: center;
+    background: var(--panel); border: 1px solid var(--line2); font-size: 20px; position: relative; transition: all .3s var(--r); }
+  .node .disc::before { content: ""; position: absolute; inset: -1px; border-radius: 13px; box-shadow: 0 0 0 0 rgba(102,192,244,0); }
+  .node.lit .disc { border-color: var(--blue); color: var(--blue); box-shadow: 0 0 26px -4px rgba(102,192,244,.55); transform: translateY(-3px); }
+  .node.gate .disc { border-style: dashed; }
+  .node.lit.gate .disc { border-color: var(--green); color: var(--green); box-shadow: 0 0 26px -4px rgba(67,209,127,.55); }
+  .node .nm { font-size: 12.5px; font-weight: 500; }
+  .node .ds { font-size: 11px; color: var(--faint); line-height: 1.5; margin-top: 5px; }
+  .gate-note { margin-top: 40px; border: 1px solid var(--line); border-left: 2px solid var(--green); border-radius: 0 12px 12px 0;
+    background: linear-gradient(90deg, rgba(67,209,127,.05), transparent); padding: 18px 22px; color: var(--muted); font-size: 13.5px; }
+  .gate-note b { color: var(--green); }
+
+  /* pillars */
+  .pillars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  @media (max-width: 920px) { .pillars { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 26px; position: relative; overflow: hidden; }
+  .card .k { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: var(--faint); }
+  .card h3 { font-size: 26px; margin: 8px 0 8px; letter-spacing: -.01em; }
+  .card p { color: var(--muted); font-size: 13px; }
+  .card .viz { height: 124px; margin-top: 18px; border: 1px solid var(--line); border-radius: 11px; background: #0a0f1a; position: relative; overflow: hidden; }
+
+  /* speed sparkline */
+  .spark { width: 100%; height: 100%; display: block; }
+  .speed-num { position: absolute; top: 12px; left: 14px; font-size: 22px; font-weight: 600; }
+  .speed-num span { font-size: 12px; color: var(--faint); }
+
+  /* determinism hashes */
+  .det { padding: 14px; font-size: 11px; }
+  .det .lab { color: var(--faint); font-size: 10px; letter-spacing: .12em; }
+  .det .hash { word-break: break-all; line-height: 1.5; color: var(--muted); margin: 2px 0 12px; }
+  .det .hash.lock { color: var(--green); }
+  .det .verdict { color: var(--green); font-size: 11px; opacity: 0; transition: opacity .4s; }
+  .det .verdict.on { opacity: 1; }
+
+  /* failover */
+  .fo { display: flex; align-items: center; gap: 10px; padding: 14px; height: 100%; }
+  .fo .nodebox { flex: 1; border: 1px solid var(--line2); border-radius: 9px; padding: 12px 10px; text-align: center; transition: all .35s var(--r); background: #0b1019; }
+  .fo .nodebox .role { font-size: 10px; letter-spacing: .15em; color: var(--faint); }
+  .fo .nodebox .st { font-size: 12px; font-weight: 600; margin-top: 4px; }
+  .fo .nodebox.primary.dead { border-color: var(--red); color: var(--red); opacity: .5; transform: scale(.96); }
+  .fo .nodebox.primary.live { border-color: var(--green); color: var(--green); box-shadow: 0 0 18px -6px rgba(67,209,127,.5); }
+  .fo .nodebox.standby.promoted { border-color: var(--blue); color: var(--blue); box-shadow: 0 0 22px -4px rgba(102,192,244,.6); transform: scale(1.03); }
+  .fo .link { width: 30px; height: 2px; background: var(--line2); position: relative; overflow: hidden; border-radius: 2px; }
+  .fo .link.flow::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, transparent, var(--green), transparent); animation: sweep 1s linear infinite; }
+  .fo-banner { position: absolute; left: 14px; right: 14px; bottom: 12px; text-align: center; font-size: 11px; color: var(--green);
+    opacity: 0; transform: translateY(6px); transition: all .4s var(--r); }
+  .fo-banner.on { opacity: 1; transform: none; }
+
+  /* conservation */
+  .cons { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: center; }
+  @media (max-width: 820px) { .cons { grid-template-columns: 1fr; } }
+  .cons .nums { display: flex; gap: 36px; }
+  .cons .big { font-size: clamp(30px,4vw,44px); font-weight: 600; letter-spacing: -.02em; }
+  .cons .big .u { font-size: 12px; color: var(--faint); display: block; letter-spacing: .12em; text-transform: uppercase; }
+  .cons .held { display: inline-flex; align-items: center; gap: 8px; margin-top: 18px; padding: 7px 14px; border-radius: 8px; font-size: 12px;
+    color: var(--green); background: rgba(67,209,127,.08); border: 1px solid rgba(67,209,127,.3); }
+  .cons .held .tick { animation: breathe 2.2s var(--r) infinite; }
+  .cons .stream { height: 150px; border: 1px solid var(--line); border-radius: 14px; background: #0a0f1a; overflow: hidden; position: relative; }
+  .cons .stream .lane { position: absolute; white-space: nowrap; font-size: 12px; color: var(--muted); will-change: transform; }
+  .cons .stream .lane .chip { display: inline-block; margin-right: 18px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; }
+  .cons .stream .lane .chip b { color: var(--ink); }
+  @keyframes drift { from { transform: translateX(0) } to { transform: translateX(-50%) } }
+
+  /* showcase */
+  .shot { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: 0 50px 100px -50px rgba(0,0,0,.9); position: relative; }
+  .shot img { width: 100%; display: block; }
+  .shot .glow { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 120px rgba(102,192,244,.06); }
+  .shot-cap { color: var(--muted); font-size: 13px; margin-top: 18px; }
+
+  /* tech list */
+  .tech { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  @media (max-width: 820px) { .tech { grid-template-columns: repeat(2,1fr); } }
+  .tech .cell { background: var(--panel); padding: 20px; }
+  .tech .cell .cn { font-size: 13px; font-weight: 600; color: var(--blue); }
+  .tech .cell .cd { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+
+  /* footer */
+  footer { border-top: 1px solid var(--line); padding: 60px 0 70px; }
+  footer .f { display: flex; flex-wrap: wrap; gap: 30px; align-items: end; justify-content: space-between; }
+  footer h4 { font-size: clamp(26px,4vw,40px); letter-spacing: -.01em; max-width: 18ch; line-height: 1.05; }
+  footer .fl { display: flex; gap: 22px; font-size: 13px; color: var(--muted); }
+  footer .fl a:hover { color: var(--blue); }
+  .copy { margin-top: 40px; color: var(--faint); font-size: 12px; }
+
+  /* reveal */
+  .reveal { opacity: 0; transform: translateY(24px); transition: opacity .8s var(--r), transform .8s var(--r); }
+  .reveal.in { opacity: 1; transform: none; }
+  @media (prefers-reduced-motion: reduce) { .reveal { opacity: 1; transform: none; transition: none; } * { animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="grain"></div>
+
+<nav>
+  <div class="wrap">
+    <div class="brand"><span class="dot"></span> matching-engine</div>
+    <div class="links">
+      <a href="#how">How it works</a>
+      <a href="#guarantees">Guarantees</a>
+      <a href="#live">Live</a>
+      <a class="ghbtn" href="#" data-gh>GitHub ↗</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <div class="eyebrow mono-label reveal"><span class="pip"></span> Rust · LMAX Disruptor · Steam-market inspired</div>
+      <h1 class="headline serif reveal">A matching engine<br/>that loses <em>nothing</em>.</h1>
+      <p class="lede reveal">An exchange core modeled on the Steam Community Market: <b>deterministic</b> price-time matching, a write-ahead log you can <b>replay bit-for-bit</b>, settlement where money and items are <b>never created or destroyed</b> — and a <b>kill&#8209;9</b> that costs zero acknowledged orders. Every claim is proven, not asserted.</p>
+      <div class="cta-row reveal">
+        <a class="btn primary" href="#live">See it live →</a>
+        <a class="btn ghost" href="#how">How it works</a>
+        <a class="btn ghost" href="#" data-gh>Read the design</a>
+      </div>
+    </div>
+
+    <div class="ob reveal" id="orderbook">
+      <div class="ob-head">
+        <span class="t">AK-47 Redline (FT)</span>
+        <span class="mid">mid <span class="px" id="ob-mid">—</span></span>
+      </div>
+      <div class="ob-rows" id="ob-asks"></div>
+      <div class="ob-spread">spread <b id="ob-spread">—</b></div>
+      <div class="ob-rows" id="ob-bids"></div>
+      <div class="ob-tape" id="ob-tape"></div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="stats reveal">
+      <div class="stat"><div class="n" data-count="2.8" data-suffix="M">0</div><div class="l">core ops / sec</div></div>
+      <div class="stat"><div class="n" data-count="180" data-suffix="K">0</div><div class="l">live ops / sec</div></div>
+      <div class="stat"><div class="n" data-count="7" data-suffix="µs">0</div><div class="l">p99 match</div></div>
+      <div class="stat"><div class="n green">0</div><div class="l">acked orders lost</div></div>
+      <div class="stat"><div class="n" data-count="20">0</div><div class="l">tests, all green</div></div>
+    </div>
+  </div>
+</header>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section id="how">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="mono-label">01 — the path of an order</div>
+      <h2 class="serif">One order, off the hot path.</h2>
+      <p>The architecture is the LMAX Disruptor used by low-latency exchanges: a single-threaded core that does nothing but match and settle, fed by a sequenced, journaled command stream. I/O never touches the matching logic — and nothing a client sees escapes before it's durable.</p>
+    </div>
+
+    <div class="pipe reveal" id="pipe">
+      <div class="rail"></div>
+      <div class="node" data-i="0"><div class="disc">◉</div><div class="nm">Client</div><div class="ds">places an order</div></div>
+      <div class="node" data-i="1"><div class="disc">⛩</div><div class="nm">Gateway</div><div class="ds">validate · dedup · backpressure</div></div>
+      <div class="node" data-i="2"><div class="disc">⊞</div><div class="nm">Sequencer + WAL</div><div class="ds">stamp seq+ts · journal</div></div>
+      <div class="node" data-i="3"><div class="disc">◌</div><div class="nm">Ring buffer</div><div class="ds">Disruptor barrier</div></div>
+      <div class="node" data-i="4"><div class="disc">⊹</div><div class="nm">Core</div><div class="ds">match + settle (deterministic)</div></div>
+      <div class="node gate" data-i="5"><div class="disc">⊘</div><div class="nm">Egress gate</div><div class="ds">release at commit watermark</div></div>
+      <div class="node" data-i="6"><div class="disc">⟿</div><div class="nm">Market data</div><div class="ds">WebSocket fan-out</div></div>
+    </div>
+
+    <div class="gate-note reveal">
+      <b>The commit watermark</b> is the trick that makes failover safe: the core may run speculatively ahead, but no event — not the client ack, not the market-data tick — is released until its sequence number is durable on disk <em>and</em> replicated to the standby. Anything a client ever saw is guaranteed to survive a crash.
+    </div>
+  </div>
+</section>
+
+<!-- ============ GUARANTEES ============ -->
+<section id="guarantees">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="mono-label">02 — three things it proves</div>
+      <h2 class="serif">Speed, determinism, resilience.</h2>
+      <p>Most matching-engine projects claim one number and stop. This one stacks three separately-provable properties — and the hardest, credible one is on the right.</p>
+    </div>
+
+    <div class="pillars">
+      <div class="card reveal">
+        <div class="k">Speed</div>
+        <h3 class="serif">2.8M / sec</h3>
+        <p>A single-threaded, lock-free, branch-friendly core. No GC, no clock, no contention — just a tight matching loop measured by a real benchmark.</p>
+        <div class="viz">
+          <div class="speed-num" id="speed-num">0 <span>ops/s</span></div>
+          <canvas class="spark" id="spark" width="600" height="248"></canvas>
+        </div>
+      </div>
+
+      <div class="card reveal">
+        <div class="k">Determinism</div>
+        <h3 class="serif">replay = identity</h3>
+        <p>The core reads no clock and no RNG. Replay the write-ahead log and you rebuild the exact same state — proven by a SHA-256 hash that matches to the bit.</p>
+        <div class="viz det" id="det">
+          <div class="lab">LIVE</div><div class="hash" id="det-a">…</div>
+          <div class="lab">REPLAY</div><div class="hash" id="det-b">…</div>
+          <div class="verdict" id="det-v">✓ identical — state reproduced exactly</div>
+        </div>
+      </div>
+
+      <div class="card reveal">
+        <div class="k">Resilience</div>
+        <h3 class="serif">kill&#8209;9, zero loss</h3>
+        <p>The primary replicates synchronously to a standby. Pull the plug mid-flood and the standby promotes — every acknowledged order intact, the invariant still green.</p>
+        <div class="viz">
+          <div class="fo" id="fo">
+            <div class="nodebox primary live" id="fo-p"><div class="role">PRIMARY</div><div class="st" id="fo-pst">streaming</div></div>
+            <div class="link flow" id="fo-link"></div>
+            <div class="nodebox standby" id="fo-s"><div class="role">STANDBY</div><div class="st" id="fo-sst">following</div></div>
+          </div>
+          <div class="fo-banner" id="fo-banner">0 acked orders lost · epoch 2 · invariant HELD ✓</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CONSERVATION ============ -->
+<section id="conservation">
+  <div class="wrap cons">
+    <div class="reveal">
+      <div class="mono-label">03 — the ledger invariant</div>
+      <h2 class="serif" style="font-size:clamp(28px,4vw,42px);margin:14px 0 14px;line-height:1.05">Money and items are never<br/>created or destroyed.</h2>
+      <p style="color:var(--muted);max-width:46ch">Every trade only ever <em>moves</em> value between buckets — wallets, reservations, escrow, fee accounts. The totals are constant from genesis, and a property test hammers it with random order floods to prove it. Watch the trades fly; watch the sums hold.</p>
+      <div class="nums" style="margin-top:26px">
+        <div class="big">800,000,000<span class="u">Σ funds</span></div>
+        <div class="big">16,000<span class="u">Σ items</span></div>
+      </div>
+      <div class="held"><span class="tick">●</span> CONSERVATION: HELD</div>
+    </div>
+    <div class="cons reveal" style="display:block">
+      <div class="stream"><div class="lane" id="cons-lane"></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ LIVE ============ -->
+<section id="live">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="mono-label">04 — see it run</div>
+      <h2 class="serif">The live dashboard.</h2>
+      <p>`docker compose up`, point a load generator at the gateway, and the order book, trade tape, throughput and p99 meters all go live over WebSocket — with the conservation banner staying green through ~180k orders/sec.</p>
+    </div>
+    <div class="shot reveal">
+      <img src="dashboard.png" alt="The live matching-engine dashboard: a two-sided order book, streaming trade tape, throughput sparkline at 180,190/s, 7µs p99, and a green conservation banner." />
+      <div class="glow"></div>
+    </div>
+    <p class="shot-cap reveal">Captured live: 180,190 orders/sec end-to-end, 7&nbsp;µs p99 match latency, a tight two-sided book, and <span class="green">CONSERVATION: HELD ✓</span>.</p>
+  </div>
+</section>
+
+<!-- ============ TECH ============ -->
+<section id="tech">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <div class="mono-label">05 — under the hood</div>
+      <h2 class="serif">Seven small crates.</h2>
+      <p>Each does one thing and is testable on its own — the deterministic core has no I/O, no clock, no RNG.</p>
+    </div>
+    <div class="tech reveal">
+      <div class="cell"><div class="cn">engine-core</div><div class="cd">match + settle + escrow + dedup; conservation &amp; state hash</div></div>
+      <div class="cell"><div class="cn">sequencer</div><div class="cd">seq+ts stamping, CRC-framed WAL, torn-tail recovery, group commit</div></div>
+      <div class="cell"><div class="cn">replication</div><div class="cd">primary-backup, epoch fencing, promotion, zero-loss failover</div></div>
+      <div class="cell"><div class="cn">server</div><div class="cd">engine thread + TCP gateway + axum WebSocket + dashboard</div></div>
+      <div class="cell"><div class="cn">protocol</div><div class="cd">shared command/event types + bincode codec</div></div>
+      <div class="cell"><div class="cn">node</div><div class="cd">headless durable driver — publish → fsync → apply → emit</div></div>
+      <div class="cell"><div class="cn">load-gen</div><div class="cd">synthetic market flow over the binary gateway</div></div>
+      <div class="cell"><div class="cn">dashboard</div><div class="cd">vanilla-JS book ladder, tape, meters, conservation banner</div></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="f">
+      <h4 class="serif">Built to be doubted —<br/>then proven.</h4>
+      <div class="fl">
+        <a href="#" data-gh>GitHub ↗</a>
+        <a href="#live">Live demo</a>
+        <a href="#how">Architecture</a>
+      </div>
+    </div>
+    <div class="copy">Rust · LMAX Disruptor · write-ahead replay · synchronous replication — a Steam-Community-Market-inspired exchange core. Inspired by Steam; not affiliated with Valve.</div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (s, r=document) => r.querySelector(s);
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- staggered reveals ---------- */
+  const io = new IntersectionObserver((es) => {
+    es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } });
+  }, { threshold: .14 });
+  document.querySelectorAll(".reveal").forEach((el, i) => {
+    el.style.transitionDelay = (Math.min(i, 6) * 70) + "ms";
+    io.observe(el);
+  });
+
+  /* ---------- count-up stats ---------- */
+  const countUp = (el) => {
+    const target = parseFloat(el.dataset.count), suffix = el.dataset.suffix || "";
+    const dur = 1300, t0 = performance.now(), dec = target % 1 !== 0 ? 1 : 0;
+    const step = (t) => {
+      const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      el.textContent = (target * e).toFixed(dec) + suffix;
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  };
+  const statIO = new IntersectionObserver((es) => {
+    es.forEach(e => { if (e.isIntersecting) { if (e.target.dataset.count) countUp(e.target); statIO.unobserve(e.target); } });
+  }, { threshold: .6 });
+  document.querySelectorAll("[data-count]").forEach(el => statIO.observe(el));
+
+  /* ---------- hero order book sim ---------- */
+  (() => {
+    let mid = 250, lastMid = 250;
+    const levels = 6;
+    const asksEl = $("#ob-asks"), bidsEl = $("#ob-bids"), tapeEl = $("#ob-tape");
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    let bidQ = Array.from({length: levels}, () => Math.round(rnd(40, 320)));
+    let askQ = Array.from({length: levels}, () => Math.round(rnd(40, 320)));
+    const fmt = (n) => n.toLocaleString("en-US");
+
+    const render = () => {
+      const maxq = Math.max(...bidQ, ...askQ, 1);
+      let ah = "";
+      for (let i = levels - 1; i >= 0; i--) {
+        const p = Math.round(mid) + 1 + i, w = (askQ[i] / maxq * 100).toFixed(1);
+        ah += `<div class="ob-row ask"><div class="bar" style="width:${w}%"></div><span class="p">${p}</span><span class="q">${fmt(askQ[i])}</span></div>`;
+      }
+      asksEl.innerHTML = ah;
+      let bh = "";
+      for (let i = 0; i < levels; i++) {
+        const p = Math.round(mid) - 1 - i, w = (bidQ[i] / maxq * 100).toFixed(1);
+        bh += `<div class="ob-row bid"><div class="bar" style="width:${w}%"></div><span class="p">${p}</span><span class="q">${fmt(bidQ[i])}</span></div>`;
+      }
+      bidsEl.innerHTML = bh;
+      const midEl = $("#ob-mid");
+      midEl.textContent = Math.round(mid);
+      midEl.style.color = mid >= lastMid ? "var(--green)" : "var(--red)";
+      $("#ob-spread").textContent = "2";
+    };
+
+    const tick = () => {
+      // perturb depth
+      for (let i = 0; i < levels; i++) {
+        bidQ[i] = Math.max(12, bidQ[i] + Math.round(rnd(-60, 60)));
+        askQ[i] = Math.max(12, askQ[i] + Math.round(rnd(-60, 60)));
+      }
+      // occasional trade + mid drift (mean-reverting)
+      if (Math.random() < 0.8) {
+        lastMid = mid;
+        mid += (Math.random() < 0.5 ? -1 : 1) * (Math.random() < 0.35 ? 1 : 0);
+        mid = Math.max(247, Math.min(254, mid));
+        const px = Math.round(mid) + (Math.random() < 0.5 ? 0 : (Math.random()<0.5?1:-1));
+        const qty = 1 + Math.floor(Math.random() * 5);
+        const up = px >= lastMid;
+        const chip = document.createElement("span");
+        chip.className = "flash show";
+        chip.innerHTML = `<span style="color:${up?'var(--green)':'var(--red)'}">${px}</span> ×${qty}`;
+        tapeEl.prepend(chip);
+        while (tapeEl.children.length > 7) tapeEl.removeChild(tapeEl.lastChild);
+      }
+      render();
+    };
+    render();
+    if (!reduce) setInterval(tick, 700);
+  })();
+
+  /* ---------- pipeline sequential glow ---------- */
+  (() => {
+    const nodes = [...document.querySelectorAll("#pipe .node")];
+    if (!nodes.length || reduce) { nodes.forEach(n => n.classList.add("lit")); return; }
+    let i = 0;
+    setInterval(() => {
+      nodes.forEach(n => n.classList.remove("lit"));
+      nodes[i].classList.add("lit");
+      // keep a short trailing comet of 2 lit nodes
+      if (i > 0) nodes[i - 1].classList.add("lit");
+      i = (i + 1) % nodes.length;
+    }, 480);
+  })();
+
+  /* ---------- speed sparkline + number ---------- */
+  (() => {
+    const cv = $("#spark"), ctx = cv.getContext("2d"), num = $("#speed-num");
+    const W = cv.width, H = cv.height, hist = [];
+    let base = 2.8;
+    const draw = () => {
+      const v = base + (Math.random() - 0.5) * 0.5;
+      hist.push(Math.max(1.6, v)); if (hist.length > 90) hist.shift();
+      num.innerHTML = (hist[hist.length-1]).toFixed(1) + "M <span>ops/s</span>";
+      ctx.clearRect(0,0,W,H);
+      const max = 3.6, min = 1.4;
+      ctx.beginPath();
+      hist.forEach((y,i) => {
+        const x = i/(Math.max(1,hist.length-1))*W;
+        const yy = H - ((y - min)/(max - min))*(H-30) - 14;
+        i ? ctx.lineTo(x,yy) : ctx.moveTo(x,yy);
+      });
+      ctx.strokeStyle = "#66c0f4"; ctx.lineWidth = 2; ctx.shadowColor="#66c0f4"; ctx.shadowBlur=8; ctx.stroke();
+      ctx.shadowBlur=0; ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath();
+      const g = ctx.createLinearGradient(0,0,0,H);
+      g.addColorStop(0,"rgba(102,192,244,.18)"); g.addColorStop(1,"rgba(102,192,244,0)");
+      ctx.fillStyle = g; ctx.fill();
+    };
+    const card = cv.closest(".card");
+    const o = new IntersectionObserver((es)=>{ es.forEach(e=>{ if(e.isIntersecting && !reduce){ draw(); setInterval(draw, 420); o.unobserve(e.target);} }); }, {threshold:.4});
+    o.observe(card);
+  })();
+
+  /* ---------- determinism hash scramble → lock ---------- */
+  (() => {
+    const a = $("#det-a"), b = $("#det-b"), v = $("#det-v");
+    const HEX = "0123456789abcdef";
+    const FINAL = "a67c4bccd113eaf1f80def1052ffd09e5377b5672d1ec3f6d03cb61a9a5fce30";
+    const scramble = () => Array.from({length: FINAL.length}, () => HEX[Math.floor(Math.random()*16)]).join("");
+    let running = false;
+    const run = () => {
+      if (running) return; running = true;
+      a.classList.remove("lock"); b.classList.remove("lock"); v.classList.remove("on");
+      let locked = 0; const order = [...Array(FINAL.length).keys()];
+      const iv = setInterval(() => {
+        let sa = "", sb = "";
+        for (let i = 0; i < FINAL.length; i++) {
+          if (i < locked) { sa += FINAL[i]; sb += FINAL[i]; }
+          else { sa += HEX[Math.floor(Math.random()*16)]; sb += HEX[Math.floor(Math.random()*16)]; }
+        }
+        a.textContent = sa; b.textContent = sb;
+        locked += 2;
+        if (locked >= FINAL.length) {
+          clearInterval(iv);
+          a.textContent = FINAL; b.textContent = FINAL;
+          a.classList.add("lock"); b.classList.add("lock"); v.classList.add("on");
+          running = false;
+          setTimeout(run, 3200);
+        }
+      }, 45);
+    };
+    const o = new IntersectionObserver((es)=>{ es.forEach(e=>{ if(e.isIntersecting){ reduce ? (a.textContent=FINAL,b.textContent=FINAL,a.classList.add("lock"),b.classList.add("lock"),v.classList.add("on")) : run(); o.unobserve(e.target);} }); }, {threshold:.5});
+    o.observe($("#det"));
+  })();
+
+  /* ---------- failover state machine ---------- */
+  (() => {
+    const p = $("#fo-p"), s = $("#fo-s"), link = $("#fo-link"), banner = $("#fo-banner");
+    const pst = $("#fo-pst"), sst = $("#fo-sst");
+    const phases = [
+      () => { p.className="nodebox primary live"; s.className="nodebox standby"; link.classList.add("flow"); pst.textContent="streaming"; sst.textContent="following"; banner.classList.remove("on"); },
+      () => { pst.textContent="kill -9 💥"; p.className="nodebox primary dead"; link.classList.remove("flow"); },
+      () => { s.className="nodebox standby promoted"; sst.textContent="PROMOTED"; },
+      () => { banner.classList.add("on"); },
+    ];
+    let i = 0;
+    const durations = [2600, 1100, 1100, 2400];
+    const loop = () => { phases[i](); const d = durations[i]; i = (i + 1) % phases.length; setTimeout(loop, d); };
+    const o = new IntersectionObserver((es)=>{ es.forEach(e=>{ if(e.isIntersecting){ if(reduce){ phases[2](); phases[3](); } else loop(); o.unobserve(e.target);} }); }, {threshold:.4});
+    o.observe($("#fo"));
+  })();
+
+  /* ---------- conservation drifting tape ---------- */
+  (() => {
+    const lane = $("#cons-lane");
+    const one = () => {
+      const px = 248 + Math.floor(Math.random()*6), q = 1 + Math.floor(Math.random()*5);
+      return `<span class="chip"><b>${px}</b> ×${q}</span>`;
+    };
+    let s = ""; for (let i = 0; i < 26; i++) s += one();
+    lane.innerHTML = s + s; // doubled for seamless loop
+    if (!reduce) {
+      lane.style.animation = "drift 22s linear infinite";
+      // vertical rows
+      for (let r = 1; r < 5; r++) {
+        const row = lane.cloneNode(true);
+        let s2 = ""; for (let i = 0; i < 26; i++) s2 += one(); row.innerHTML = s2 + s2;
+        row.style.top = (r * 30) + "px"; row.style.animationDuration = (18 + r * 4) + "s";
+        lane.parentElement.appendChild(row);
+      }
+    }
+  })();
+
+  /* ---------- GitHub links (placeholder — wire to your repo URL) ---------- */
+  document.querySelectorAll("[data-gh]").forEach(a => { a.href = "#"; a.title = "Set your repo URL"; });
+})();
+</script>
+</body>
+</html>
