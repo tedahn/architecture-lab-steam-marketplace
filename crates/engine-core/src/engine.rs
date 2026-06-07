@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use crate::book::{OrderBook, RestingOrder};
 
+/// One side of an aggregated order-book depth view: `(price, total_qty)` per level.
+pub type DepthSide = Vec<(Price, Qty)>;
+
 #[derive(Clone, Copy, Debug)]
 pub struct FeeConfig {
     pub steam_bps: i64,
@@ -171,6 +174,44 @@ impl Engine {
             .get(&(u, m.to_string()))
             .map(|b| b.tradable)
             .unwrap_or(0)
+    }
+
+    /// All markets that currently have a book (sorted, deterministic).
+    pub fn market_names(&self) -> Vec<String> {
+        self.markets.keys().cloned().collect()
+    }
+
+    /// Aggregated top-`n` price levels: bids (high→low) and asks (low→high).
+    /// Each pair is `(price, total_qty_at_level)`.
+    pub fn depth(&self, market: &str, n: usize) -> (DepthSide, DepthSide) {
+        let Some(book) = self.markets.get(market) else {
+            return (Vec::new(), Vec::new());
+        };
+        let level_qty = |orders: &std::collections::VecDeque<crate::book::RestingOrder>| -> Qty {
+            orders.iter().map(|o| o.remaining).sum()
+        };
+        let bids = book
+            .bids
+            .iter()
+            .rev()
+            .take(n)
+            .map(|(p, lvl)| (*p, level_qty(lvl)))
+            .collect();
+        let asks = book
+            .asks
+            .iter()
+            .take(n)
+            .map(|(p, lvl)| (*p, level_qty(lvl)))
+            .collect();
+        (bids, asks)
+    }
+
+    /// Best bid (highest) and best ask (lowest) for a market.
+    pub fn top_of_book(&self, market: &str) -> (Option<Price>, Option<Price>) {
+        match self.markets.get(market) {
+            Some(b) => (b.best_bid(), b.best_ask()),
+            None => (None, None),
+        }
     }
 
     // --- escrow ---------------------------------------------------------

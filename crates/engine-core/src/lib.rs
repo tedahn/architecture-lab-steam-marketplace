@@ -2,4 +2,4 @@ mod book;
 mod engine;
 mod state;
 
-pub use engine::{Engine, FeeConfig};
+pub use engine::{DepthSide, Engine, FeeConfig};
