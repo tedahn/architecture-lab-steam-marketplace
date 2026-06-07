@@ -5,6 +5,8 @@ built on the LMAX Disruptor pattern: a single-threaded core (matching **+** sett
 a write-ahead log with deterministic replay, escrow + buyer-funded fees, and a live
 WebSocket dashboard.
 
+![Live dashboard — order book, trade tape, throughput & p99 meters, and a conservation banner that stays green while ~180k orders/sec flow through the engine](docs/dashboard.png)
+
 ## Quick start
 
 ```bash

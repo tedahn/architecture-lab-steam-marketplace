@@ -13,3 +13,7 @@ Cargo.lock.orig
 *.swp
 .idea/
 .vscode/
+
+# browser automation artifacts
+.playwright-mcp/
+/dashboard-live.png
