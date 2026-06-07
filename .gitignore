@@ -1,0 +1,15 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# WAL / runtime data
+*.wal
+/data
+/run
+
+# OS / editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
