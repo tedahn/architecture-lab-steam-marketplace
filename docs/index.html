@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Matching Engine — a Steam-style exchange core that loses nothing</title>
-<meta name="description" content="A deterministic, durable order-matching engine inspired by the Steam Community Market: LMAX Disruptor core, write-ahead replay, and kill-9 zero-loss failover. All provable, all live." />
+<title>Steam-style matching engine — deterministic, durable, replicated</title>
+<meta name="description" content="A deterministic, durable order-matching engine modeled on the Steam Community Market: LMAX Disruptor core, write-ahead replay, and synchronous primary-backup failover." />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -249,12 +249,12 @@
   <div class="wrap hero-grid">
     <div>
       <div class="eyebrow mono-label reveal"><span class="pip"></span> Rust · LMAX Disruptor · Steam-market inspired</div>
-      <h1 class="headline serif reveal">A matching engine<br/>that loses <em>nothing</em>.</h1>
-      <p class="lede reveal">An exchange core modeled on the Steam Community Market: <b>deterministic</b> price-time matching, a write-ahead log you can <b>replay bit-for-bit</b>, settlement where money and items are <b>never created or destroyed</b> — and a <b>kill&#8209;9</b> that costs zero acknowledged orders. Every claim is proven, not asserted.</p>
+      <h1 class="headline serif reveal">A deterministic, durable<br/><em>matching engine</em>.</h1>
+      <p class="lede reveal">An order-matching engine modeled on the Steam Community Market. Price-time matching on a single-threaded, deterministic core; a write-ahead log with <b>bit-exact replay</b>; settlement with escrow and buyer-funded fees; and synchronous primary-backup replication with sub-second failover. Written in Rust.</p>
       <div class="cta-row reveal">
-        <a class="btn primary" href="#live">See it live →</a>
+        <a class="btn primary" href="#live">Live dashboard ↓</a>
         <a class="btn ghost" href="#how">How it works</a>
-        <a class="btn ghost" href="#" data-gh>Read the design</a>
+        <a class="btn ghost" href="#" data-gh>Source</a>
       </div>
     </div>
 
@@ -285,9 +285,9 @@
 <section id="how">
   <div class="wrap">
     <div class="sec-head reveal">
-      <div class="mono-label">01 — the path of an order</div>
-      <h2 class="serif">One order, off the hot path.</h2>
-      <p>The architecture is the LMAX Disruptor used by low-latency exchanges: a single-threaded core that does nothing but match and settle, fed by a sequenced, journaled command stream. I/O never touches the matching logic — and nothing a client sees escapes before it's durable.</p>
+      <div class="mono-label">01 — order lifecycle</div>
+      <h2 class="serif">How an order flows.</h2>
+      <p>The architecture follows the LMAX Disruptor pattern. A single-threaded core matches and settles, fed by a sequenced, journaled command stream through a ring buffer. I/O runs off the matching path, and no result is released to clients before it is durable.</p>
     </div>
 
     <div class="pipe reveal" id="pipe">
@@ -302,7 +302,7 @@
     </div>
 
     <div class="gate-note reveal">
-      <b>The commit watermark</b> is the trick that makes failover safe: the core may run speculatively ahead, but no event — not the client ack, not the market-data tick — is released until its sequence number is durable on disk <em>and</em> replicated to the standby. Anything a client ever saw is guaranteed to survive a crash.
+      <b>The commit watermark</b> gates external visibility. The core may run ahead speculatively, but no event — client ack or market-data tick — is released until its sequence number is durable on disk <em>and</em> replicated to the standby. Every event a client has seen therefore survives a primary crash.
     </div>
   </div>
 </section>
@@ -311,16 +311,16 @@
 <section id="guarantees">
   <div class="wrap">
     <div class="sec-head reveal">
-      <div class="mono-label">02 — three things it proves</div>
+      <div class="mono-label">02 — properties</div>
       <h2 class="serif">Speed, determinism, resilience.</h2>
-      <p>Most matching-engine projects claim one number and stop. This one stacks three separately-provable properties — and the hardest, credible one is on the right.</p>
+      <p>Three properties, each verified by a test or benchmark in the repository.</p>
     </div>
 
     <div class="pillars">
       <div class="card reveal">
         <div class="k">Speed</div>
         <h3 class="serif">2.8M / sec</h3>
-        <p>A single-threaded, lock-free, branch-friendly core. No GC, no clock, no contention — just a tight matching loop measured by a real benchmark.</p>
+        <p>Single-threaded, lock-free core. Throughput measured by a Criterion benchmark replaying a stream of crossing orders.</p>
         <div class="viz">
           <div class="speed-num" id="speed-num">0 <span>ops/s</span></div>
           <canvas class="spark" id="spark" width="600" height="248"></canvas>
@@ -329,8 +329,8 @@
 
       <div class="card reveal">
         <div class="k">Determinism</div>
-        <h3 class="serif">replay = identity</h3>
-        <p>The core reads no clock and no RNG. Replay the write-ahead log and you rebuild the exact same state — proven by a SHA-256 hash that matches to the bit.</p>
+        <h3 class="serif">replay = identical</h3>
+        <p>The core reads no clock and no RNG. Replaying the write-ahead log rebuilds identical state; a SHA-256 over the state matches bit-for-bit.</p>
         <div class="viz det" id="det">
           <div class="lab">LIVE</div><div class="hash" id="det-a">…</div>
           <div class="lab">REPLAY</div><div class="hash" id="det-b">…</div>
@@ -340,8 +340,8 @@
 
       <div class="card reveal">
         <div class="k">Resilience</div>
-        <h3 class="serif">kill&#8209;9, zero loss</h3>
-        <p>The primary replicates synchronously to a standby. Pull the plug mid-flood and the standby promotes — every acknowledged order intact, the invariant still green.</p>
+        <h3 class="serif">synchronous backup</h3>
+        <p>The primary replicates to a standby synchronously. If the primary is killed, the standby promotes; every acknowledged order is present and the conservation invariant holds.</p>
         <div class="viz">
           <div class="fo" id="fo">
             <div class="nodebox primary live" id="fo-p"><div class="role">PRIMARY</div><div class="st" id="fo-pst">streaming</div></div>
@@ -359,9 +359,9 @@
 <section id="conservation">
   <div class="wrap cons">
     <div class="reveal">
-      <div class="mono-label">03 — the ledger invariant</div>
+      <div class="mono-label">03 — ledger invariant</div>
       <h2 class="serif" style="font-size:clamp(28px,4vw,42px);margin:14px 0 14px;line-height:1.05">Money and items are never<br/>created or destroyed.</h2>
-      <p style="color:var(--muted);max-width:46ch">Every trade only ever <em>moves</em> value between buckets — wallets, reservations, escrow, fee accounts. The totals are constant from genesis, and a property test hammers it with random order floods to prove it. Watch the trades fly; watch the sums hold.</p>
+      <p style="color:var(--muted);max-width:46ch">Every trade moves value between buckets — wallets, reservations, escrow, and fee accounts. The totals are constant from genesis. A property test runs random order sequences and asserts the totals never change.</p>
       <div class="nums" style="margin-top:26px">
         <div class="big">800,000,000<span class="u">Σ funds</span></div>
         <div class="big">16,000<span class="u">Σ items</span></div>
@@ -378,15 +378,15 @@
 <section id="live">
   <div class="wrap">
     <div class="sec-head reveal">
-      <div class="mono-label">04 — see it run</div>
-      <h2 class="serif">The live dashboard.</h2>
-      <p>`docker compose up`, point a load generator at the gateway, and the order book, trade tape, throughput and p99 meters all go live over WebSocket — with the conservation banner staying green through ~180k orders/sec.</p>
+      <div class="mono-label">04 — live dashboard</div>
+      <h2 class="serif">Live dashboard.</h2>
+      <p>Run `docker compose up` and point the load generator at the gateway. The order book, trade tape, throughput and p99 meters update over WebSocket. The capture below shows ~180k orders/sec end-to-end.</p>
     </div>
     <div class="shot reveal">
       <img src="dashboard.png" alt="The live matching-engine dashboard: a two-sided order book, streaming trade tape, throughput sparkline at 180,190/s, 7µs p99, and a green conservation banner." />
       <div class="glow"></div>
     </div>
-    <p class="shot-cap reveal">Captured live: 180,190 orders/sec end-to-end, 7&nbsp;µs p99 match latency, a tight two-sided book, and <span class="green">CONSERVATION: HELD ✓</span>.</p>
+    <p class="shot-cap reveal">180,190 orders/sec end-to-end · 7&nbsp;µs p99 match latency · two-sided book · <span class="green">CONSERVATION: HELD ✓</span>.</p>
   </div>
 </section>
 
@@ -394,9 +394,9 @@
 <section id="tech">
   <div class="wrap">
     <div class="sec-head reveal">
-      <div class="mono-label">05 — under the hood</div>
-      <h2 class="serif">Seven small crates.</h2>
-      <p>Each does one thing and is testable on its own — the deterministic core has no I/O, no clock, no RNG.</p>
+      <div class="mono-label">05 — crates</div>
+      <h2 class="serif">Crates.</h2>
+      <p>Each crate has one responsibility and is tested independently. The deterministic core has no I/O, no clock, and no RNG.</p>
     </div>
     <div class="tech reveal">
       <div class="cell"><div class="cn">engine-core</div><div class="cd">match + settle + escrow + dedup; conservation &amp; state hash</div></div>
@@ -414,7 +414,7 @@
 <footer>
   <div class="wrap">
     <div class="f">
-      <h4 class="serif">Built to be doubted —<br/>then proven.</h4>
+      <h4 class="serif">Built in Rust on the<br/>LMAX Disruptor pattern.</h4>
       <div class="fl">
         <a href="#" data-gh>GitHub ↗</a>
         <a href="#live">Live demo</a>
