@@ -171,7 +171,7 @@ function connect() {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === "Book") renderBook(m);
-    else if (m.type === "Trade") addTrade(m);
+    else if (m.type === "Trades") m.trades.forEach(([px, qty, seq]) => addTrade({ price: px, qty, seq }));
     else if (m.type === "Metrics") renderMetrics(m);
   };
 }

@@ -46,7 +46,15 @@ fn main() {
         } else {
             Side::Sell
         };
-        let price = 240 + ((rng >> 5) % 21) as i64; // 240..=260, straddles the seeded mid
+        // Simple market model around mid 250: ~40% aggressive (marketable) flow crosses the
+        // spread and trades; the rest is passive limit liquidity that builds two-sided depth.
+        let aggressive = (rng >> 4) % 5 < 2;
+        let price = match (side, aggressive) {
+            (Side::Buy, false) => 249 - ((rng >> 6) % 5) as i64, // passive bid  245..=249
+            (Side::Buy, true) => 250 + ((rng >> 6) % 3) as i64,  // lift offers  250..=252
+            (Side::Sell, false) => 251 + ((rng >> 6) % 5) as i64, // passive ask 251..=255
+            (Side::Sell, true) => 250 - ((rng >> 6) % 3) as i64, // hit bids    248..=250
+        };
         let qty = 1 + (rng >> 11) % 5;
         next += 1;
         let cmd = Command::PlaceOrder {

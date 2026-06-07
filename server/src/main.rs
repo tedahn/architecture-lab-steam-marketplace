@@ -28,11 +28,9 @@ enum ServerMsg {
         bids: Vec<[i64; 2]>,
         asks: Vec<[i64; 2]>,
     },
-    Trade {
+    Trades {
         market: String,
-        price: i64,
-        qty: u64,
-        seq: u64,
+        trades: Vec<[i64; 3]>, // [price, qty, seq] — batched per tick to bound WS traffic
     },
     Metrics {
         throughput: u64,
@@ -109,11 +107,13 @@ fn engine_loop(
     let mut engine = Engine::new(FeeConfig::default(), 30_000_000_000); // 30s cooldown
     let mut hist = Histogram::<u64>::new(3).unwrap();
     let mut count: u64 = 0;
+    let mut pending_trades: Vec<[i64; 3]> = Vec::new();
+    let mut last_emit = Instant::now(); // metrics cadence — measurement only, never engine state
 
     for cmd in rx {
         let is_tick = matches!(cmd, Command::Tick);
         let t0 = Instant::now();
-        let sc = match seqr.publish(cmd) {
+        let sc = match seqr.publish_buffered(cmd) {
             Ok(s) => s,
             Err(_) => continue,
         };
@@ -125,24 +125,26 @@ fn engine_loop(
         }
         for ev in &evs {
             if let Event::Trade {
-                market,
                 price,
                 quantity,
                 seq,
                 ..
             } = ev
             {
-                let m = ServerMsg::Trade {
-                    market: market.clone(),
-                    price: *price,
-                    qty: *quantity,
-                    seq: *seq,
-                };
-                let _ = events.send(serde_json::to_string(&m).unwrap());
+                pending_trades.push([*price, *quantity as i64, *seq as i64]);
+                if pending_trades.len() > 30 {
+                    pending_trades.remove(0); // keep only the most recent for the tape
+                }
             }
         }
-        if is_tick {
-            let throughput = count * 10; // 100ms window → per second
+
+        // Emit market data on a wall-clock cadence (decoupled from order/tick interleaving,
+        // so the throughput meter is correct even under a flood).
+        let elapsed = last_emit.elapsed();
+        if elapsed >= std::time::Duration::from_millis(100) {
+            let _ = seqr.sync(); // group commit: fsync the batch buffered since the last emit
+            let elapsed_ms = elapsed.as_millis().max(1) as u64;
+            let throughput = count * 1000 / elapsed_ms; // orders/sec over the real window
             let p99 = hist.value_at_quantile(0.99);
             let mut batch: Vec<String> = Vec::new();
             for m in engine.market_names() {
@@ -158,6 +160,13 @@ fn engine_loop(
                     asks: pairs(asks),
                 };
                 batch.push(serde_json::to_string(&book).unwrap());
+            }
+            if !pending_trades.is_empty() {
+                let tmsg = ServerMsg::Trades {
+                    market: MARKET.into(),
+                    trades: pending_trades.clone(),
+                };
+                batch.push(serde_json::to_string(&tmsg).unwrap());
             }
             let (best_bid, best_ask) = engine.top_of_book(MARKET);
             let metrics = ServerMsg::Metrics {
@@ -176,6 +185,8 @@ fn engine_loop(
             *snapshot.lock().unwrap() = batch;
             count = 0;
             hist.clear();
+            pending_trades.clear();
+            last_emit = Instant::now();
         }
     }
 }
@@ -229,8 +240,10 @@ async fn handle_gateway_conn(mut stream: tokio::net::TcpStream, cmd_tx: Sender<C
             break;
         }
         if let Some(cmd) = protocol::decode::<Command>(&buf) {
-            if cmd_tx.send(cmd).is_err() {
-                break;
+            match cmd_tx.try_send(cmd) {
+                Ok(()) => {}
+                Err(crossbeam_channel::TrySendError::Full(_)) => {} // shed load: backpressure
+                Err(crossbeam_channel::TrySendError::Disconnected(_)) => break,
             }
         }
     }
@@ -238,7 +251,7 @@ async fn handle_gateway_conn(mut stream: tokio::net::TcpStream, cmd_tx: Sender<C
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded::<Command>();
+    let (cmd_tx, cmd_rx) = crossbeam_channel::bounded::<Command>(65_536);
     let (events_tx, _) = tokio::sync::broadcast::channel::<String>(4096);
     let snapshot = Arc::new(Mutex::new(Vec::<String>::new()));
 
@@ -270,8 +283,9 @@ async fn main() -> anyhow::Result<()> {
             let mut iv = tokio::time::interval(Duration::from_millis(100));
             loop {
                 iv.tick().await;
-                if cmd_tx.send(Command::Tick).is_err() {
-                    break;
+                match cmd_tx.try_send(Command::Tick) {
+                    Ok(()) | Err(crossbeam_channel::TrySendError::Full(_)) => {}
+                    Err(crossbeam_channel::TrySendError::Disconnected(_)) => break,
                 }
             }
         });

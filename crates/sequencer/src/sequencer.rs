@@ -34,9 +34,27 @@ impl Sequencer {
             command,
         };
         self.wal.append(&sc)?;
-        self.wal.sync()?; // group-commit comes in Plan 2; Tier-1 fsyncs per publish
+        self.wal.sync()?; // durable per publish (used by node + replication)
         self.next_seq += 1;
         Ok(sc)
+    }
+
+    /// Append + stamp seq/ts WITHOUT an fsync — the caller batches durability via [`Sequencer::sync`].
+    /// This is group commit: the live server buffers many orders and fsyncs once per tick.
+    pub fn publish_buffered(&mut self, command: Command) -> std::io::Result<SeqCommand> {
+        let sc = SeqCommand {
+            seq: self.next_seq,
+            ts: (self.clock)(),
+            command,
+        };
+        self.wal.append(&sc)?;
+        self.next_seq += 1;
+        Ok(sc)
+    }
+
+    /// Flush buffered records to disk (group commit).
+    pub fn sync(&mut self) -> std::io::Result<()> {
+        self.wal.sync()
     }
 }
 
