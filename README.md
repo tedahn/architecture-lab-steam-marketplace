@@ -16,8 +16,9 @@ just load                        # in another shell: flood the gateway with orde
 docker compose up --build
 
 # 2. the proofs
-cargo test --all                 # matching, conservation (proptest), determinism, e2e smoke
+cargo test --all                 # matching, conservation (proptest), determinism, e2e smoke, failover
 cargo bench -p engine-core       # matching throughput
+just demo-failover               # kill -9 a primary mid-flood → standby promotes, zero loss
 cargo run -p node                # headless: sample stream → events + conservation + state hash
 ```
 
@@ -46,6 +47,25 @@ engine/apply_10k_orders   ~3.56 ms / 10k orders   ≈ 2.8 M order-applies/sec
 Reported as two separate numbers by design: this **isolated core** throughput, and the
 **end-to-end** rate the dashboard shows under live load (TCP gateway + WS fan-out).
 
+## High availability
+
+Primary-backup replication with **provable zero acked-order loss** (`just demo-failover`):
+
+```
+● committed 3003 ops  (end-to-end 122/s with synchronous replication)
+💥  kill -9 primary
+● standby promoted → epoch 2
+● state hashes match    = true
+RESULT: 0 acked orders lost · 0 items duplicated · invariant HELD ✓
+```
+
+The primary `commit()`s only after the standby has persisted + acked, so every committed
+order survives the kill; the standby's state hash equals the primary's at the instant of
+death — that equality *is* the zero-loss proof. Epoch fencing rejects a returning stale
+primary, and a duplicate `client_order_id` retried on the promoted node is rejected.
+(The 122/s vs 2.8M/s gap is the honest cost of fsync + synchronous replication per order.)
+Tests: `cargo test -p replication`.
+
 ## Layout
 
 | Crate | Responsibility |
@@ -54,11 +74,11 @@ Reported as two separate numbers by design: this **isolated core** throughput, a
 | `engine-core` | Deterministic match + settle + escrow + dedup; conservation, state hash, depth |
 | `sequencer` | Monotonic seq+ts stamping, CRC-framed WAL, torn-tail recovery |
 | `node` | Headless synchronous driver (`publish → fsync → apply → emit`) |
+| `replication` | Primary-backup: synchronous commit, epoch fencing, promotion, `kill -9` failover |
 | `server` | Live server: engine thread + TCP order gateway + axum WebSocket + static dashboard |
 | `load-gen` | Floods the gateway with synthetic orders |
 | `dashboard/` | Vanilla-JS dashboard: book ladder, trade tape, throughput/p99 meters, conservation banner |
 
 See `docs/superpowers/specs/` for the design + Mermaid architecture diagrams, and
-`docs/superpowers/plans/` for the implementation plans.
-**Plan 3 (high availability — replication, epoch fencing, `kill -9` zero-loss failover)
-builds on this.**
+`docs/superpowers/plans/` for the implementation plans — **Plans 1–3 all implemented**
+(core engine · live demo layer · high availability).
