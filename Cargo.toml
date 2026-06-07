@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol", "crates/engine-core", "crates/sequencer", "node", "server", "load-gen"]
+members = ["crates/protocol", "crates/engine-core", "crates/sequencer", "crates/replication", "node", "server", "load-gen"]
 
 [workspace.package]
 edition = "2021"
