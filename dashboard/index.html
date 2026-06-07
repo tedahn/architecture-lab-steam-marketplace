@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Steam Marketplace Engine — live</title>
+<style>
+  :root {
+    --bg:#0b0e14; --panel:#141a24; --panel2:#1b2230; --line:#26303f;
+    --text:#d6deeb; --muted:#7d8aa0; --green:#3fb950; --red:#f85149;
+    --blue:#66c0f4; --gold:#e3b341;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--text);
+    font:14px/1.4 ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  header {
+    display:flex; align-items:center; gap:16px; padding:14px 20px;
+    border-bottom:1px solid var(--line); background:linear-gradient(180deg,#10151f,#0b0e14);
+  }
+  header h1 { font-size:15px; margin:0; letter-spacing:.5px; font-weight:600; }
+  header .market { color:var(--blue); }
+  #conservation {
+    margin-left:auto; padding:6px 14px; border-radius:6px; font-weight:700;
+    background:rgba(63,185,80,.12); color:var(--green); border:1px solid rgba(63,185,80,.4);
+    transition:all .2s;
+  }
+  #conservation.bad { background:rgba(248,81,73,.15); color:var(--red); border-color:var(--red); }
+  .metrics { display:flex; gap:10px; padding:14px 20px; flex-wrap:wrap; }
+  .metric {
+    flex:1; min-width:150px; background:var(--panel); border:1px solid var(--line);
+    border-radius:8px; padding:12px 14px;
+  }
+  .metric .label { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.6px; }
+  .metric .value { font-size:26px; font-weight:700; margin-top:4px; }
+  .metric .value.green { color:var(--green); }
+  .metric .value.blue { color:var(--blue); }
+  .metric .value.gold { color:var(--gold); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; padding:0 20px 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .panel h2 {
+    margin:0; padding:10px 14px; font-size:12px; text-transform:uppercase; letter-spacing:.7px;
+    color:var(--muted); border-bottom:1px solid var(--line); background:var(--panel2);
+  }
+  .book { padding:6px 0; }
+  .row { display:flex; align-items:center; padding:2px 14px; position:relative; height:22px; }
+  .row .bar { position:absolute; right:0; top:0; bottom:0; opacity:.16; }
+  .row.ask .bar { background:var(--red); }
+  .row.bid .bar { background:var(--green); }
+  .row .px { width:70px; z-index:1; }
+  .row.ask .px { color:var(--red); }
+  .row.bid .px { color:var(--green); }
+  .row .qty { z-index:1; color:var(--muted); }
+  .spread { text-align:center; color:var(--muted); padding:6px 0; border-top:1px dashed var(--line); border-bottom:1px dashed var(--line); margin:4px 0; }
+  .spread b { color:var(--text); }
+  .tape { height:430px; overflow:hidden; }
+  .trade { display:flex; gap:12px; padding:3px 14px; border-bottom:1px solid rgba(38,48,63,.5); animation:flash .6s; }
+  .trade .seq { color:var(--muted); width:64px; }
+  .trade .px { width:60px; font-weight:600; }
+  .trade .up { color:var(--green); }
+  .trade .dn { color:var(--red); }
+  @keyframes flash { from { background:rgba(102,192,244,.18);} to { background:transparent;} }
+  canvas { width:100%; height:60px; display:block; }
+  footer { color:var(--muted); padding:6px 20px 20px; font-size:12px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--muted); margin-right:6px; }
+  .dot.live { background:var(--green); box-shadow:0 0 8px var(--green); }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot" id="conn"></span>Steam Marketplace Matching Engine — <span class="market" id="mkt">—</span></h1>
+  <div id="conservation">CONSERVATION: …</div>
+</header>
+
+<div class="metrics">
+  <div class="metric"><div class="label">Throughput</div><div class="value green" id="tput">0</div><canvas id="spark" width="300" height="60"></canvas></div>
+  <div class="metric"><div class="label">p99 match latency</div><div class="value blue" id="p99">0 µs</div></div>
+  <div class="metric"><div class="label">Best bid / ask</div><div class="value" id="bba">— / —</div></div>
+  <div class="metric"><div class="label">Spread</div><div class="value gold" id="spr">—</div></div>
+</div>
+
+<div class="grid">
+  <div class="panel">
+    <h2>Order book (price × qty)</h2>
+    <div class="book" id="book"></div>
+  </div>
+  <div class="panel">
+    <h2>Trade tape</h2>
+    <div class="tape" id="tape"></div>
+  </div>
+</div>
+
+<footer id="foot">connecting…</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => n.toLocaleString("en-US");
+let lastMid = null;
+const sparkHist = [];
+
+function setConn(live) {
+  $("conn").className = "dot" + (live ? " live" : "");
+  $("foot").textContent = live ? "live · WebSocket connected to /ws" : "disconnected — retrying…";
+}
+
+function renderBook(b) {
+  $("mkt").textContent = b.market;
+  const maxQty = Math.max(1, ...b.bids.map(x=>x[1]), ...b.asks.map(x=>x[1]));
+  const asks = b.asks.slice().reverse(); // show lowest ask nearest the spread
+  let html = "";
+  for (const [px, qty] of asks) {
+    const w = (qty / maxQty * 100).toFixed(1);
+    html += `<div class="row ask"><div class="bar" style="width:${w}%"></div><div class="px">${px}</div><div class="qty">${fmt(qty)}</div></div>`;
+  }
+  const bestBid = b.bids.length ? b.bids[0][0] : null;
+  const bestAsk = b.asks.length ? b.asks[0][0] : null;
+  const spread = (bestBid!=null && bestAsk!=null) ? (bestAsk - bestBid) : "—";
+  html += `<div class="spread">spread <b>${spread}</b></div>`;
+  for (const [px, qty] of b.bids) {
+    const w = (qty / maxQty * 100).toFixed(1);
+    html += `<div class="row bid"><div class="bar" style="width:${w}%"></div><div class="px">${px}</div><div class="qty">${fmt(qty)}</div></div>`;
+  }
+  $("book").innerHTML = html;
+  if (bestBid!=null && bestAsk!=null) lastMid = (bestBid+bestAsk)/2;
+}
+
+function addTrade(t) {
+  const cls = lastMid==null ? "" : (t.price >= lastMid ? "up" : "dn");
+  const tape = $("tape");
+  const el = document.createElement("div");
+  el.className = "trade";
+  el.innerHTML = `<div class="seq">#${t.seq}</div><div class="px ${cls}">${t.price}</div><div>×${t.qty}</div>`;
+  tape.prepend(el);
+  while (tape.childElementCount > 40) tape.removeChild(tape.lastChild);
+}
+
+function renderMetrics(m) {
+  $("tput").textContent = fmt(m.throughput) + " /s";
+  $("p99").textContent = m.p99_us + " µs";
+  $("bba").textContent = (m.best_bid ?? "—") + " / " + (m.best_ask ?? "—");
+  $("spr").textContent = (m.best_bid!=null && m.best_ask!=null) ? (m.best_ask - m.best_bid) : "—";
+  const c = $("conservation");
+  if (m.conservation) { c.className=""; c.textContent = `CONSERVATION: HELD ✓   Σfunds ${fmt(m.funds)} · Σitems ${fmt(m.items)}`; }
+  else { c.className="bad"; c.textContent = "CONSERVATION: VIOLATED ✕"; }
+  sparkHist.push(m.throughput);
+  if (sparkHist.length > 120) sparkHist.shift();
+  drawSpark();
+}
+
+function drawSpark() {
+  const cv = $("spark"), ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0,0,W,H);
+  const max = Math.max(1, ...sparkHist);
+  ctx.beginPath();
+  sparkHist.forEach((v,i) => {
+    const x = i/(Math.max(1,sparkHist.length-1))*W;
+    const y = H - (v/max)*(H-4) - 2;
+    i ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+  });
+  ctx.strokeStyle = "#3fb950"; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.lineTo(W,H); ctx.lineTo(0,H); ctx.closePath();
+  ctx.fillStyle = "rgba(63,185,80,.12)"; ctx.fill();
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => setConn(true);
+  ws.onclose = () => { setConn(false); setTimeout(connect, 1000); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "Book") renderBook(m);
+    else if (m.type === "Trade") addTrade(m);
+    else if (m.type === "Metrics") renderMetrics(m);
+  };
+}
+connect();
+</script>
+</body>
+</html>
