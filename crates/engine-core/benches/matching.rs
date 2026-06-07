@@ -27,29 +27,28 @@ fn genesis() -> Vec<SeqCommand> {
 /// Alternating sell@100 / buy@100 — each buy fully consumes the resting sell,
 /// so the book stays bounded and every other order produces a trade.
 fn order_stream(n: u64) -> Vec<SeqCommand> {
-    let mut v = Vec::with_capacity(n as usize);
-    let mut seq = 3u64;
-    for i in 0..n {
-        let (user, side) = if i % 2 == 0 {
-            (2, Side::Sell)
-        } else {
-            (1, Side::Buy)
-        };
-        v.push(SeqCommand {
-            seq,
-            ts: seq as i64,
-            command: Command::PlaceOrder {
-                client_order_id: format!("o{seq}"),
-                user_id: user,
-                market: "m".into(),
-                side,
-                limit_price: 100,
-                quantity: 1,
-            },
-        });
-        seq += 1;
-    }
-    v
+    (0..n)
+        .map(|i| {
+            let seq = 3 + i; // genesis used seq 1..=2
+            let (user, side) = if i.is_multiple_of(2) {
+                (2, Side::Sell)
+            } else {
+                (1, Side::Buy)
+            };
+            SeqCommand {
+                seq,
+                ts: seq as i64,
+                command: Command::PlaceOrder {
+                    client_order_id: format!("o{seq}"),
+                    user_id: user,
+                    market: "m".into(),
+                    side,
+                    limit_price: 100,
+                    quantity: 1,
+                },
+            }
+        })
+        .collect()
 }
 
 fn bench_matching(c: &mut Criterion) {
