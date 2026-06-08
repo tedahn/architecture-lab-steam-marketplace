@@ -110,8 +110,7 @@ rejects a returning stale primary; a duplicate retry on the promoted node is rej
 ## Architecture & layout
 
 The deterministic core (`engine-core`) is pure — no I/O, no clock, no RNG — so it's both fast and
-replayable. Full design write-up and Mermaid diagrams live in
-[`docs/superpowers/specs/`](docs/superpowers/specs/).
+replayable.
 
 | Crate | Responsibility |
 |-------|----------------|
